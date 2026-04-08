@@ -11,6 +11,7 @@ const (
 
 // LLMSection manages LLM provider configuration settings.
 type LLMSection struct {
+	Provider             string
 	Model                string
 	BaseURL              string
 	APIKey               string
@@ -22,6 +23,7 @@ type LLMSection struct {
 // NewLLMSection creates a new LLM section with default settings.
 func NewLLMSection() *LLMSection {
 	return &LLMSection{
+		Provider:             "",
 		Model:                "",
 		BaseURL:              "",
 		APIKey:               "",
@@ -42,7 +44,7 @@ func (s *LLMSection) Title() string {
 
 // Description returns the section description.
 func (s *LLMSection) Description() string {
-	return "Configure LLM provider settings. summarization_model and browser_analysis_model are optional — if set, those operations use the specified model instead of the main model."
+	return "Configure LLM runtime provider, model, and auth settings. summarization_model and browser_analysis_model are optional overrides that continue to use the main runtime unless explicitly set."
 }
 
 // Data returns the current configuration data.
@@ -50,6 +52,7 @@ func (s *LLMSection) Data() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return map[string]any{
+		"provider":               s.Provider,
 		"model":                  s.Model,
 		"base_url":               s.BaseURL,
 		"api_key":                s.APIKey,
@@ -69,6 +72,10 @@ func (s *LLMSection) SetData(data map[string]any) error {
 
 	if model, ok := data["model"].(string); ok {
 		s.Model = model
+	}
+
+	if provider, ok := data["provider"].(string); ok {
+		s.Provider = provider
 	}
 
 	if baseURL, ok := data["base_url"].(string); ok {
@@ -104,11 +111,26 @@ func (s *LLMSection) Validate() error {
 func (s *LLMSection) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.Provider = ""
 	s.Model = ""
 	s.BaseURL = ""
 	s.APIKey = ""
 	s.SummarizationModel = ""
 	s.BrowserAnalysisModel = ""
+}
+
+// GetProvider returns the configured provider backend identifier.
+func (s *LLMSection) GetProvider() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Provider
+}
+
+// SetProvider sets the provider backend identifier.
+func (s *LLMSection) SetProvider(provider string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Provider = provider
 }
 
 // GetModel returns the configured model name.

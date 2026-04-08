@@ -2,11 +2,16 @@ package overlay
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/entrhq/forge/pkg/config"
 	"github.com/entrhq/forge/pkg/llm"
+	llmruntime "github.com/entrhq/forge/pkg/llm/runtime"
 	"github.com/entrhq/forge/pkg/types"
+	"github.com/stretchr/testify/require"
 )
 
 // mockProvider implements llm.Provider for testing
@@ -42,6 +47,14 @@ func (m *mockProvider) GetModelInfo() *types.ModelInfo {
 
 func (m *mockProvider) AnalyzeDocument(ctx context.Context, fileData []byte, mediaType string, prompt string) (string, error) {
 	return "mock analysis", nil
+}
+
+func initOverlayTestConfig(t *testing.T, contents string) {
+	t.Helper()
+
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(configPath, []byte(contents), 0600))
+	require.NoError(t, config.Initialize(configPath))
 }
 
 func TestNewSettingsOverlay(t *testing.T) {
@@ -201,6 +214,90 @@ func TestSettingsOverlay_Focused(t *testing.T) {
 	if overlay.Focused() {
 		t.Error("overlay should not be focused when focus is false")
 	}
+}
+
+func TestSettingsOverlay_SaveSettings_DoesNotPersistRuntimeOverridesOnUnmodifiedLLMFields(t *testing.T) {
+	initOverlayTestConfig(t, `{"version":"1.0","sections":{"llm":{"provider":"openai","model":"config-model","base_url":"https://api.openai.com/v1","api_key":"config-key"},"ui":{"show_thinking":true}}}`)
+
+	provider := &mockProvider{
+		model:   "runtime-model",
+		baseURL: "https://runtime.example.com/v1",
+		apiKey:  "runtime-key",
+	}
+
+	callbackCalled := false
+	overlay := NewSettingsOverlayWithCallback(100, 50, func() error {
+		callbackCalled = true
+		return nil
+	}, provider)
+	overlay.SetRuntime(&llmruntime.ResolvedRuntime{
+		Selection: llmruntime.RuntimeSelection{
+			Provider: llmruntime.ProviderConfig{
+				ProviderID: llmruntime.ProviderOpenAICompatible,
+				BaseURL:    "https://runtime.example.com/v1",
+			},
+			Model: llmruntime.ModelSelection{ModelID: "runtime-model"},
+		},
+		Auth: llmruntime.APIKeyAuth{Key: "runtime-key"},
+	})
+
+	uiSection := findSection(overlay, "ui")
+	require.NotNil(t, uiSection)
+	showThinking := findItem(uiSection, "show_thinking")
+	require.NotNil(t, showThinking)
+	showThinking.value = false
+	showThinking.modified = true
+	overlay.hasChanges = true
+
+	require.NoError(t, overlay.saveSettings())
+	require.False(t, callbackCalled)
+
+	llmCfg := config.GetLLM()
+	require.NotNil(t, llmCfg)
+	require.Equal(t, "openai", llmCfg.GetProvider())
+	require.Equal(t, "config-model", llmCfg.GetModel())
+	require.Equal(t, "https://api.openai.com/v1", llmCfg.GetBaseURL())
+	require.Equal(t, "config-key", llmCfg.GetAPIKey())
+}
+
+func TestSettingsOverlay_SaveSettings_ReloadsOnlyWhenLLMSectionChanges(t *testing.T) {
+	initOverlayTestConfig(t, `{"version":"1.0","sections":{"llm":{"provider":"openai","model":"config-model","base_url":"https://api.openai.com/v1","api_key":"config-key"}}}`)
+
+	callbackCalled := false
+	overlay := NewSettingsOverlayWithCallback(100, 50, func() error {
+		callbackCalled = true
+		return nil
+	}, &mockProvider{model: "config-model", baseURL: "https://api.openai.com/v1", apiKey: "config-key"})
+
+	llmSection := findSection(overlay, "llm")
+	require.NotNil(t, llmSection)
+	modelItem := findItem(llmSection, "model")
+	require.NotNil(t, modelItem)
+	modelItem.value = "updated-model"
+	modelItem.modified = true
+	overlay.hasChanges = true
+
+	require.NoError(t, overlay.saveSettings())
+	require.True(t, callbackCalled)
+	require.Equal(t, "updated-model", config.GetLLM().GetModel())
+}
+
+func findSection(overlay *SettingsOverlay, id string) *settingsSection {
+	for i := range overlay.sections {
+		if overlay.sections[i].id == id {
+			return &overlay.sections[i]
+		}
+	}
+	return nil
+}
+
+func findItem(section *settingsSection, key string) *settingsItem {
+	for i := range section.items {
+		if section.items[i].key == key {
+			return &section.items[i]
+		}
+	}
+	return nil
 }
 
 func TestSettingsOverlay_Dimensions(t *testing.T) {

@@ -23,6 +23,8 @@ import (
 	"github.com/entrhq/forge/pkg/agent/slash"
 	"github.com/entrhq/forge/pkg/config"
 	"github.com/entrhq/forge/pkg/llm"
+	llmbootstrap "github.com/entrhq/forge/pkg/llm/bootstrap"
+	llmruntime "github.com/entrhq/forge/pkg/llm/runtime"
 )
 
 // Executor is a TUI-based executor that provides an interactive,
@@ -31,6 +33,8 @@ type Executor struct {
 	agent           agent.Agent
 	program         *tea.Program
 	provider        llm.Provider
+	runtime         *llmruntime.ResolvedRuntime
+	runtimeOptions  llmbootstrap.RuntimeOptions
 	workspaceDir    string
 	header          string     // Custom ASCII art header (optional)
 	startupWarnings []toastMsg // Warning toasts shown once at session start
@@ -38,12 +42,14 @@ type Executor struct {
 
 // NewExecutor creates a new TUI executor for the given agent.
 // The headerText will be automatically converted to ASCII art for display.
-func NewExecutor(agent agent.Agent, provider llm.Provider, workspaceDir string, headerText string) *Executor {
+func NewExecutor(agent agent.Agent, provider llm.Provider, runtime *llmruntime.ResolvedRuntime, runtimeOptions llmbootstrap.RuntimeOptions, workspaceDir string, headerText string) *Executor {
 	return &Executor{
-		agent:        agent,
-		provider:     provider,
-		workspaceDir: workspaceDir,
-		header:       headerText,
+		agent:          agent,
+		provider:       provider,
+		runtime:        runtime,
+		runtimeOptions: runtimeOptions,
+		workspaceDir:   workspaceDir,
+		header:         headerText,
 	}
 }
 
@@ -80,9 +86,14 @@ func (e *Executor) Run(ctx context.Context) error {
 	m.agent = e.agent
 	m.channels = e.agent.GetChannels()
 	m.provider = e.provider
+	m.runtime = e.runtime
 	m.workspaceDir = e.workspaceDir
 	m.header = e.header
 	m.startupWarnings = e.startupWarnings
+	m.runtimeOptions = e.runtimeOptions
+	if providerRef, ok := e.provider.(*llm.SwappableProvider); ok {
+		m.runtimeProvider = providerRef
+	}
 
 	// Initialize slash handler for git operations
 	if e.provider != nil && e.workspaceDir != "" {

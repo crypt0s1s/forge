@@ -11,6 +11,7 @@ import (
 func TestNewLLMSection(t *testing.T) {
 	section := NewLLMSection()
 	assert.NotNil(t, section)
+	assert.Equal(t, "", section.Provider)
 	assert.Equal(t, "", section.Model)
 	assert.Equal(t, "", section.BaseURL)
 	assert.Equal(t, "", section.APIKey)
@@ -37,11 +38,13 @@ func TestLLMSection_Description(t *testing.T) {
 
 func TestLLMSection_Data(t *testing.T) {
 	section := NewLLMSection()
+	section.Provider = "openai_compatible"
 	section.Model = "gpt-4-turbo"
 	section.BaseURL = "https://api.openai.com/v1"
 	section.APIKey = "sk-test123"
 
 	data := section.Data()
+	assert.Equal(t, "openai_compatible", data["provider"])
 	assert.Equal(t, "gpt-4-turbo", data["model"])
 	assert.Equal(t, "https://api.openai.com/v1", data["base_url"])
 	assert.Equal(t, "sk-test123", data["api_key"])
@@ -60,6 +63,7 @@ func TestLLMSection_SetData(t *testing.T) {
 		{
 			name: "valid data on empty section",
 			data: map[string]any{
+				"provider": "openai_compatible",
 				"model":    "gpt-4-turbo",
 				"base_url": "https://custom.api.com",
 				"api_key":  "sk-custom",
@@ -191,12 +195,14 @@ func TestLLMSection_Validate(t *testing.T) {
 
 func TestLLMSection_Reset(t *testing.T) {
 	section := NewLLMSection()
+	section.Provider = "openai"
 	section.Model = "custom-model"
 	section.BaseURL = "https://custom.api.com"
 	section.APIKey = "sk-custom"
 
 	section.Reset()
 
+	assert.Equal(t, "", section.Provider)
 	assert.Equal(t, "", section.Model)
 	assert.Equal(t, "", section.BaseURL)
 	assert.Equal(t, "", section.APIKey)
@@ -204,6 +210,10 @@ func TestLLMSection_Reset(t *testing.T) {
 
 func TestLLMSection_GettersSetters(t *testing.T) {
 	section := NewLLMSection()
+
+	// Test Provider
+	section.SetProvider("openai_compatible")
+	assert.Equal(t, "openai_compatible", section.GetProvider())
 
 	// Test Model
 	section.SetModel("gpt-4-turbo")
@@ -225,6 +235,8 @@ func TestLLMSection_ThreadSafety(t *testing.T) {
 	done := make(chan bool)
 	for i := range 10 {
 		go func(n int) {
+			section.SetProvider("provider")
+			_ = section.GetProvider()
 			section.SetModel("model")
 			_ = section.GetModel()
 			section.SetBaseURL("url")

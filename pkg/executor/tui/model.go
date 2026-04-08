@@ -14,6 +14,8 @@ import (
 	"github.com/entrhq/forge/pkg/executor/tui/markdown"
 	"github.com/entrhq/forge/pkg/executor/tui/overlay"
 	"github.com/entrhq/forge/pkg/llm"
+	llmbootstrap "github.com/entrhq/forge/pkg/llm/bootstrap"
+	llmruntime "github.com/entrhq/forge/pkg/llm/runtime"
 	"github.com/entrhq/forge/pkg/types"
 )
 
@@ -29,6 +31,11 @@ type model struct {
 	agent    agent.Agent
 	channels *types.AgentChannels
 	provider llm.Provider // LLM provider for runtime config access
+	runtime  *llmruntime.ResolvedRuntime
+
+	// Runtime reload support
+	runtimeProvider *llm.SwappableProvider
+	runtimeOptions  llmbootstrap.RuntimeOptions
 
 	// Git and slash command support
 	slashHandler *slash.Handler

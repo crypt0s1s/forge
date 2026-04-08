@@ -10,6 +10,7 @@ import (
 	"github.com/entrhq/forge/pkg/agent"
 	"github.com/entrhq/forge/pkg/agent/tools"
 	"github.com/entrhq/forge/pkg/executor/tui"
+	llmbootstrap "github.com/entrhq/forge/pkg/llm/bootstrap"
 	"github.com/entrhq/forge/pkg/llm/openai"
 )
 
@@ -118,7 +119,7 @@ func main() {
 
 	// Create TUI executor with provider and workspace for git operations
 	// Pass "FORGE" as the header text (will be auto-converted to ASCII art)
-	executor := tui.NewExecutor(ag, provider, workspaceDir, "FORGE")
+	executor := tui.NewExecutor(ag, provider, nil, llmbootstrap.RuntimeOptions{}, workspaceDir, "FORGE")
 
 	// Run the conversation
 	ctx := context.Background()

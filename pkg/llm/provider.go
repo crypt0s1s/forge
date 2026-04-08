@@ -133,7 +133,4 @@ type Provider interface {
 
 	// GetBaseURL returns the base URL being used for API requests.
 	GetBaseURL() string
-
-	// GetAPIKey returns the API key being used for authentication.
-	GetAPIKey() string
 }

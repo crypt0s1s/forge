@@ -14,7 +14,7 @@ import (
 	appconfig "github.com/entrhq/forge/pkg/config"
 	"github.com/entrhq/forge/pkg/executor/headless"
 	"github.com/entrhq/forge/pkg/llm"
-	"github.com/entrhq/forge/pkg/llm/openai"
+	llmbootstrap "github.com/entrhq/forge/pkg/llm/bootstrap"
 	"github.com/entrhq/forge/pkg/security/workspace"
 	"github.com/entrhq/forge/pkg/tools/browser"
 	"github.com/entrhq/forge/pkg/tools/coding"
@@ -40,22 +40,21 @@ func runHeadless(ctx context.Context, config *Config) error {
 
 	// Resolve LLM configuration with proper precedence:
 	// CLI flags -> Environment variables -> Config file -> Defaults
-	var cliModel, cliBaseURL, cliAPIKey string
-	if config.Model != nil {
-		cliModel = *config.Model
-	}
-	if config.BaseURL != nil {
-		cliBaseURL = *config.BaseURL
-	}
-	if config.APIKey != nil {
-		cliAPIKey = *config.APIKey
+	runtimeOptions := llmbootstrap.RuntimeOptions{
+		Selection: llmbootstrap.SelectionOptions{
+			ExplicitProviderID: config.Provider,
+			ExplicitBaseURL:    config.BaseURL,
+			ExplicitModelID:    config.Model,
+			DefaultModel:       defaultModel,
+		},
+		ExplicitAPIKey: config.APIKey,
 	}
 
-	// Build the LLM provider, respecting config file and CLI flag precedence
-	provider, err := openai.BuildProvider(cliModel, cliBaseURL, cliAPIKey, defaultModel)
+	resolvedRuntime, err := llmbootstrap.ResolveRuntime(ctx, runtimeOptions)
 	if err != nil {
 		return err
 	}
+	provider := resolvedRuntime.Provider
 
 	// Create context manager for headless execution
 	toolCallStrategy := agentcontext.NewToolCallSummarizationStrategy(
@@ -109,7 +108,11 @@ func runHeadless(ctx context.Context, config *Config) error {
 		}
 
 		var embedErr error
-		embedder, embedErr = llm.NewEmbedder(memoryCfg, provider.GetAPIKey())
+		embeddingAPIKey := ""
+		if key, ok := resolvedRuntime.Auth.TryAPIKey(); ok {
+			embeddingAPIKey = key
+		}
+		embedder, embedErr = llm.NewEmbedder(memoryCfg, embeddingAPIKey)
 		if embedErr != nil {
 			cmdLog.Warnf("memory retrieval disabled: embedding provider error: %v", embedErr)
 			embedder = nil

@@ -555,11 +555,15 @@ func getCurrentBranch(workingDir string) (string, error) {
 // handleSettingsCommand shows the settings configuration
 func handleSettingsCommand(m *model, args []string) any {
 	// Create settings overlay with callback for LLM settings changes
-	onLLMSettingsChange := func() error {
-		return m.reloadLLMProvider()
+	var onLLMSettingsChange func() error
+	if m.runtimeProvider != nil {
+		onLLMSettingsChange = func() error {
+			return m.reloadLLMProvider()
+		}
 	}
 
 	settingsOverlay := overlay.NewSettingsOverlayWithCallback(m.width, m.height, onLLMSettingsChange, m.provider)
+	settingsOverlay.SetRuntime(m.runtime)
 
 	// Sync runtime showThinking after UI settings are saved in the overlay
 	settingsOverlay.SetOnUISettingsChange(func() error {

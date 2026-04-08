@@ -13,11 +13,13 @@ import (
 	"github.com/entrhq/forge/pkg/config"
 	"github.com/entrhq/forge/pkg/executor/tui/types"
 	"github.com/entrhq/forge/pkg/llm"
+	llmruntime "github.com/entrhq/forge/pkg/llm/runtime"
 )
 
 const (
 	// Section and field names
 	llmSection                = "llm"
+	providerField             = "provider"
 	modelField                = "model"
 	summarizationModelField   = "summarization_model"
 	browserAnalysisModelField = "browser_analysis_model"
@@ -51,6 +53,7 @@ type SettingsOverlay struct {
 
 	// Runtime provider for displaying actual values
 	provider llm.Provider
+	runtime  *llmruntime.ResolvedRuntime
 
 	// Callback for when LLM settings change
 	onLLMSettingsChange func() error
@@ -170,6 +173,13 @@ func (s *SettingsOverlay) SetOnUISettingsChange(fn func() error) {
 	s.onUISettingsChange = fn
 }
 
+// SetRuntime updates the resolved runtime snapshot used to display effective
+// runtime values for provider selection and auth-backed fields.
+func (s *SettingsOverlay) SetRuntime(runtime *llmruntime.ResolvedRuntime) {
+	s.runtime = runtime
+	s.loadSettings()
+}
+
 // loadSettings loads settings from config into editable sections
 //
 //nolint:gocyclo // UI settings loading has inherent complexity
@@ -245,6 +255,7 @@ func (s *SettingsOverlay) loadSettings() {
 				key         string
 				displayName string
 			}{
+				{providerField, "Provider"},
 				{modelField, "Model"},
 				{summarizationModelField, "Summarization Model"},
 				{browserAnalysisModelField, "Browser Analysis Model"},
@@ -256,7 +267,19 @@ func (s *SettingsOverlay) loadSettings() {
 				value := ""
 
 				// Try to get value from runtime provider first (actual running config)
-				if s.provider != nil {
+				if s.runtime != nil {
+					switch field.key {
+					case providerField:
+						value = s.runtime.Selection.Provider.ProviderID
+					case baseURLField:
+						value = s.runtime.Selection.Provider.BaseURL
+					case apiKeyField:
+						if apiKey, ok := s.runtime.Auth.TryAPIKey(); ok {
+							value = apiKey
+						}
+					}
+				}
+				if value == "" && s.provider != nil {
 					switch field.key {
 					case modelField:
 						if model := s.provider.GetModel(); model != "" {
@@ -265,11 +288,6 @@ func (s *SettingsOverlay) loadSettings() {
 					case baseURLField:
 						if baseURL := s.provider.GetBaseURL(); baseURL != "" {
 							value = baseURL
-						}
-					case apiKeyField:
-						if apiKey := s.provider.GetAPIKey(); apiKey != "" {
-							// Store actual API key - renderItem will handle masking for display
-							value = apiKey
 						}
 					}
 				}
@@ -705,6 +723,8 @@ func (s *SettingsOverlay) saveSettings() error {
 	}
 
 	manager := config.Global()
+	llmChanged := false
+	uiChanged := false
 
 	for _, section := range s.sections {
 		configSection, exists := manager.GetSection(section.id)
@@ -732,18 +752,22 @@ func (s *SettingsOverlay) saveSettings() error {
 			data["patterns"] = patterns
 
 		case llmSection:
-			// Save text field values for LLM settings
+			// Show effective runtime values in the overlay, but only persist fields
+			// the user explicitly edited in this session.
+			data = configSection.Data()
 			for _, item := range section.items {
-				if item.itemType == itemTypeText {
+				if item.itemType == itemTypeText && item.modified {
 					data[item.key] = item.value
 				}
 			}
+			llmChanged = llmChanged || sectionHasModifiedItems(section)
 
 		case "ui":
 			// Save UI settings (toggles and text fields)
 			for _, item := range section.items {
 				data[item.key] = item.value
 			}
+			uiChanged = uiChanged || sectionHasModifiedItems(section)
 
 		case "memory":
 			// Save memory settings - numeric fields must be stored as int so
@@ -795,30 +819,29 @@ func (s *SettingsOverlay) saveSettings() error {
 	}
 
 	// If LLM settings were changed and we have a callback, invoke it
-	if s.onLLMSettingsChange != nil {
-		for _, section := range s.sections {
-			if section.id == "llm" {
-				if err := s.onLLMSettingsChange(); err != nil {
-					return fmt.Errorf("failed to reload LLM settings: %w", err)
-				}
-				break
-			}
+	if llmChanged && s.onLLMSettingsChange != nil {
+		if err := s.onLLMSettingsChange(); err != nil {
+			return fmt.Errorf("failed to reload LLM settings: %w", err)
 		}
 	}
 
 	// If UI settings were changed and we have a callback, invoke it
-	if s.onUISettingsChange != nil {
-		for _, section := range s.sections {
-			if section.id == "ui" {
-				if err := s.onUISettingsChange(); err != nil {
-					return fmt.Errorf("failed to sync UI settings: %w", err)
-				}
-				break
-			}
+	if uiChanged && s.onUISettingsChange != nil {
+		if err := s.onUISettingsChange(); err != nil {
+			return fmt.Errorf("failed to sync UI settings: %w", err)
 		}
 	}
 
 	return nil
+}
+
+func sectionHasModifiedItems(section settingsSection) bool {
+	for _, item := range section.items {
+		if item.modified {
+			return true
+		}
+	}
+	return false
 }
 
 // renderViewHeader renders the title bar and top separator.

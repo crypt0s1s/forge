@@ -424,11 +424,6 @@ func (p *Provider) GetBaseURL() string {
 	return p.baseURL
 }
 
-// GetAPIKey returns the API key being used.
-func (p *Provider) GetAPIKey() string {
-	return p.apiKey
-}
-
 // AnalyzeDocument analyzes a document using the OpenAI vision API.
 //
 // This method sends the document data (image or PDF) directly to the OpenAI API

@@ -25,7 +25,8 @@ import (
 	appconfig "github.com/entrhq/forge/pkg/config"
 	"github.com/entrhq/forge/pkg/executor/headless"
 	"github.com/entrhq/forge/pkg/llm"
-	"github.com/entrhq/forge/pkg/llm/openai"
+	llmbootstrap "github.com/entrhq/forge/pkg/llm/bootstrap"
+	llmruntime "github.com/entrhq/forge/pkg/llm/runtime"
 	"github.com/entrhq/forge/pkg/logging"
 	"github.com/entrhq/forge/pkg/security/workspace"
 	"github.com/entrhq/forge/pkg/tools/browser"
@@ -55,9 +56,10 @@ const (
 
 // CLIConfig holds command-line configuration
 type CLIConfig struct {
-	APIKey      string
-	BaseURL     string
-	Model       string
+	Provider    *string
+	APIKey      *string
+	BaseURL     *string
+	Model       *string
 	ConfigFile  string
 	Task        string
 	Workspace   string
@@ -92,7 +94,7 @@ func main() {
 	// Run the headless executor
 	if err := run(ctx, config); err != nil {
 		cancel() // Cancel context before exiting
-		log.Printf("Execution failed: %v", err)
+		log.Printf("Execution failed: %s", llmruntime.FormatActivationError(err))
 		os.Exit(1)
 	}
 	cancel() // Clean up context on success
@@ -102,9 +104,12 @@ func main() {
 func parseFlags() *CLIConfig {
 	config := &CLIConfig{}
 
-	flag.StringVar(&config.APIKey, "api-key", os.Getenv("OPENAI_API_KEY"), "OpenAI API key")
-	flag.StringVar(&config.BaseURL, "base-url", os.Getenv("OPENAI_BASE_URL"), "OpenAI API base URL")
-	flag.StringVar(&config.Model, "model", defaultModel, "LLM model to use")
+	var provider, apiKey, baseURL, model string
+
+	flag.StringVar(&provider, "provider", "", "Runtime provider backend (or set FORGE_PROVIDER)")
+	flag.StringVar(&apiKey, "api-key", "", "Runtime API key (or set FORGE_API_KEY / OPENAI_API_KEY)")
+	flag.StringVar(&baseURL, "base-url", "", "Runtime base URL (or set FORGE_BASE_URL / OPENAI_BASE_URL)")
+	flag.StringVar(&model, "model", "", "LLM model to use (or set FORGE_MODEL)")
 	flag.StringVar(&config.ConfigFile, "config", "", "Path to configuration file (YAML)")
 	flag.StringVar(&config.Task, "task", "", "Task description (required if no config file)")
 	flag.StringVar(&config.Workspace, "workspace", ".", "Workspace directory")
@@ -128,6 +133,25 @@ func parseFlags() *CLIConfig {
 	}
 
 	flag.Parse()
+
+	flagWasSet := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) {
+		flagWasSet[f.Name] = true
+	})
+
+	if flagWasSet["provider"] {
+		config.Provider = &provider
+	}
+	if flagWasSet["api-key"] {
+		config.APIKey = &apiKey
+	}
+	if flagWasSet["base-url"] {
+		config.BaseURL = &baseURL
+	}
+	if flagWasSet["model"] {
+		config.Model = &model
+	}
+
 	return config
 }
 
@@ -151,46 +175,21 @@ func run(ctx context.Context, cliConfig *CLIConfig) error {
 		return fmt.Errorf("failed to initialize configuration: %w", initErr)
 	}
 
-	// Determine final LLM configuration (CLI args override config file)
-	finalModel := cliConfig.Model
-	finalBaseURL := cliConfig.BaseURL
-	finalAPIKey := cliConfig.APIKey
-
-	// Override with config file values if CLI args are not provided
-	if llmConfig := appconfig.GetLLM(); llmConfig != nil {
-		if cliConfig.Model == defaultModel {
-			// CLI used default, check config
-			if configModel := llmConfig.GetModel(); configModel != "" {
-				finalModel = configModel
-			}
-		}
-		if cliConfig.BaseURL == "" {
-			// CLI didn't specify base URL, check config
-			if configBaseURL := llmConfig.GetBaseURL(); configBaseURL != "" {
-				finalBaseURL = configBaseURL
-			}
-		}
-		if cliConfig.APIKey == "" {
-			// CLI didn't specify API key, check config
-			if configAPIKey := llmConfig.GetAPIKey(); configAPIKey != "" {
-				finalAPIKey = configAPIKey
-			}
-		}
+	runtimeOptions := llmbootstrap.RuntimeOptions{
+		Selection: llmbootstrap.SelectionOptions{
+			ExplicitProviderID: cliConfig.Provider,
+			ExplicitBaseURL:    cliConfig.BaseURL,
+			ExplicitModelID:    cliConfig.Model,
+			DefaultModel:       defaultModel,
+		},
+		ExplicitAPIKey: cliConfig.APIKey,
 	}
 
-	// Create LLM provider with final configuration
-	providerOpts := []openai.ProviderOption{
-		openai.WithModel(finalModel),
-	}
-
-	if finalBaseURL != "" {
-		providerOpts = append(providerOpts, openai.WithBaseURL(finalBaseURL))
-	}
-
-	provider, err := openai.NewProvider(finalAPIKey, providerOpts...)
+	resolvedRuntime, err := llmbootstrap.ResolveRuntime(ctx, runtimeOptions)
 	if err != nil {
-		return fmt.Errorf("failed to create LLM provider: %w", err)
+		return fmt.Errorf("failed to resolve LLM runtime: %w", err)
 	}
+	provider := resolvedRuntime.Provider
 
 	// Create context manager for long-running autonomous tasks
 	toolCallStrategy := agentcontext.NewToolCallSummarizationStrategy(
@@ -237,7 +236,9 @@ func run(ctx context.Context, cliConfig *CLIConfig) error {
 			embeddingAPIKey = os.Getenv("EMBEDDING_API_KEY")
 		}
 		if embeddingAPIKey == "" {
-			embeddingAPIKey = provider.GetAPIKey()
+			if key, ok := resolvedRuntime.Auth.TryAPIKey(); ok {
+				embeddingAPIKey = key
+			}
 		}
 		var embedErr error
 		embedder, embedErr = llm.NewEmbedder(memoryCfg, embeddingAPIKey)

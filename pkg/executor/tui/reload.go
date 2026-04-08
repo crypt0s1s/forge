@@ -1,59 +1,38 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/entrhq/forge/pkg/agent"
 	"github.com/entrhq/forge/pkg/config"
-	"github.com/entrhq/forge/pkg/llm/openai"
+	llmbootstrap "github.com/entrhq/forge/pkg/llm/bootstrap"
 )
 
 // reloadLLMProvider hot-reloads the LLM provider configuration when settings change.
 // This method creates a new provider with updated settings and updates the agent.
 func (m *model) reloadLLMProvider() error {
-	// Get the latest LLM settings from config
-	llmConfig := config.GetLLM()
-	if llmConfig == nil {
-		return fmt.Errorf("LLM configuration not found")
+	if m.runtimeProvider == nil {
+		return fmt.Errorf("runtime provider is not reloadable")
 	}
 
-	// Get current settings
-	model := llmConfig.GetModel()
-	baseURL := llmConfig.GetBaseURL()
-	apiKey := llmConfig.GetAPIKey()
-
-	// Validate required settings
-	if model == "" {
-		return fmt.Errorf("model cannot be empty")
-	}
-	if apiKey == "" {
-		return fmt.Errorf("API key cannot be empty")
-	}
-
-	// Create provider options
-	providerOpts := []openai.ProviderOption{
-		openai.WithModel(model),
-	}
-
-	if baseURL != "" {
-		providerOpts = append(providerOpts, openai.WithBaseURL(baseURL))
-	}
-
-	// Create new provider with updated settings
-	provider, err := openai.NewProvider(apiKey, providerOpts...)
+	resolved, err := llmbootstrap.ResolveRuntime(context.Background(), m.runtimeOptions)
 	if err != nil {
-		return fmt.Errorf("failed to create LLM provider: %w", err)
+		return fmt.Errorf("failed to resolve runtime: %w", err)
 	}
 
-	// Update the agent's provider (thread-safe hot-reload)
-	if err := m.agent.SetProvider(provider); err != nil {
+	m.runtimeProvider.SetProvider(resolved.Provider)
+	if err := m.agent.SetProvider(m.runtimeProvider); err != nil {
 		return fmt.Errorf("failed to update agent provider: %w", err)
 	}
 
-	// Update the model's provider reference so settings overlay gets fresh values
-	m.provider = provider
+	m.runtime = resolved
 
 	// Apply summarization model override (empty string reverts to main model)
+	llmConfig := config.GetLLM()
+	if llmConfig == nil {
+		return nil
+	}
 	summarizationModel := llmConfig.GetSummarizationModel()
 	if defaultAgent, ok := m.agent.(*agent.DefaultAgent); ok {
 		defaultAgent.SetSummarizationModel(summarizationModel)

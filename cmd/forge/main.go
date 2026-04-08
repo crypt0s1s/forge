@@ -23,7 +23,8 @@ import (
 	appconfig "github.com/entrhq/forge/pkg/config"
 	"github.com/entrhq/forge/pkg/executor/tui"
 	"github.com/entrhq/forge/pkg/llm"
-	"github.com/entrhq/forge/pkg/llm/openai"
+	llmbootstrap "github.com/entrhq/forge/pkg/llm/bootstrap"
+	llmruntime "github.com/entrhq/forge/pkg/llm/runtime"
 	frameworkVersion "github.com/entrhq/forge/pkg/version"
 
 	"github.com/entrhq/forge/pkg/security/workspace"
@@ -56,6 +57,7 @@ const (
 
 // Config holds the application configuration
 type Config struct {
+	Provider       *string // Pointer to distinguish "not set" from "set to empty"
 	APIKey         *string // Pointer to distinguish "not set" from "set to empty"
 	BaseURL        *string // Pointer to distinguish "not set" from "set to empty"
 	Model          *string // Pointer to distinguish "not set" from "set to default"
@@ -97,7 +99,7 @@ func main() {
 	// Run the application
 	if runErr := run(ctx, config); runErr != nil {
 		cancel()
-		cmdLog.Errorf("Application error: %v", runErr)
+		cmdLog.Errorf("Application error: %s", llmruntime.FormatActivationError(runErr))
 		os.Exit(1)
 	}
 }
@@ -107,8 +109,9 @@ func parseFlags() *Config {
 	config := &Config{}
 
 	// Use temporary variables for flags
-	var apiKey, baseURL, model string
+	var provider, apiKey, baseURL, model string
 
+	flag.StringVar(&provider, "provider", "", "LLM provider backend (or set FORGE_PROVIDER env var)")
 	flag.StringVar(&apiKey, "api-key", "", "OpenAI API key (or set OPENAI_API_KEY env var)")
 	flag.StringVar(&baseURL, "base-url", "", "OpenAI API base URL (or set OPENAI_BASE_URL env var)")
 	flag.StringVar(&model, "model", "", "LLM model to use")
@@ -124,6 +127,10 @@ func parseFlags() *Config {
 		fmt.Fprintf(os.Stderr, "Options:\n")
 		flag.PrintDefaults()
 		fmt.Fprintf(os.Stderr, "\nEnvironment Variables:\n")
+		fmt.Fprintf(os.Stderr, "  FORGE_PROVIDER      Runtime provider backend id\n")
+		fmt.Fprintf(os.Stderr, "  FORGE_MODEL         Runtime model id\n")
+		fmt.Fprintf(os.Stderr, "  FORGE_BASE_URL      Runtime base URL\n")
+		fmt.Fprintf(os.Stderr, "  FORGE_API_KEY       Runtime API key\n")
 		fmt.Fprintf(os.Stderr, "  OPENAI_API_KEY     OpenAI API key\n")
 		fmt.Fprintf(os.Stderr, "  OPENAI_BASE_URL    OpenAI API base URL (for compatible APIs)\n")
 		fmt.Fprintf(os.Stderr, "\nExamples:\n")
@@ -131,7 +138,7 @@ func parseFlags() *Config {
 		fmt.Fprintf(os.Stderr, "  forge                                    # Start in current directory\n")
 		fmt.Fprintf(os.Stderr, "  forge -workspace /path/to/project\n")
 		fmt.Fprintf(os.Stderr, "  forge -model gpt-4-turbo\n")
-		fmt.Fprintf(os.Stderr, "  forge -base-url https://api.openrouter.ai/api/v1\n")
+		fmt.Fprintf(os.Stderr, "  forge -provider openai_compatible -base-url https://api.openrouter.ai/api/v1\n")
 		fmt.Fprintf(os.Stderr, "\n  # Headless Mode (CI/CD)\n")
 		fmt.Fprintf(os.Stderr, "  forge -headless -headless-config config.yaml\n")
 		fmt.Fprintf(os.Stderr, "  forge -headless -headless-config config.yaml -workspace /path/to/project\n")
@@ -148,6 +155,9 @@ func parseFlags() *Config {
 
 	if flagWasSet["api-key"] {
 		config.APIKey = &apiKey
+	}
+	if flagWasSet["provider"] {
+		config.Provider = &provider
 	}
 	if flagWasSet["base-url"] {
 		config.BaseURL = &baseURL
@@ -205,21 +215,21 @@ func runTUI(ctx context.Context, config *Config) error {
 
 	// Resolve LLM configuration with proper precedence:
 	// CLI flags -> Environment variables -> Config file -> Defaults
-	var cliModel, cliBaseURL, cliAPIKey string
-	if config.Model != nil {
-		cliModel = *config.Model
-	}
-	if config.BaseURL != nil {
-		cliBaseURL = *config.BaseURL
-	}
-	if config.APIKey != nil {
-		cliAPIKey = *config.APIKey
+	runtimeOptions := llmbootstrap.RuntimeOptions{
+		Selection: llmbootstrap.SelectionOptions{
+			ExplicitProviderID: config.Provider,
+			ExplicitBaseURL:    config.BaseURL,
+			ExplicitModelID:    config.Model,
+			DefaultModel:       defaultModel,
+		},
+		ExplicitAPIKey: config.APIKey,
 	}
 
-	provider, err := openai.BuildProvider(cliModel, cliBaseURL, cliAPIKey, defaultModel)
+	resolvedRuntime, err := llmbootstrap.ResolveRuntime(ctx, runtimeOptions)
 	if err != nil {
 		return err
 	}
+	provider := llm.NewSwappableProvider(resolvedRuntime.Provider)
 
 	// Create context summarization strategies for long coding sessions
 	// Strategy 1: Summarize old tool calls to compress historical operations (with buffering)
@@ -303,7 +313,9 @@ func runTUI(ctx context.Context, config *Config) error {
 			embeddingAPIKey = os.Getenv("EMBEDDING_API_KEY")
 		}
 		if embeddingAPIKey == "" {
-			embeddingAPIKey = provider.GetAPIKey()
+			if reusableKey, ok := resolvedRuntime.Auth.TryAPIKey(); ok {
+				embeddingAPIKey = reusableKey
+			}
 		}
 		embedder, embedErr = llm.NewEmbedder(memoryCfg, embeddingAPIKey)
 		if embedErr != nil {
@@ -496,7 +508,7 @@ func runTUI(ctx context.Context, config *Config) error {
 	}
 
 	// Create TUI executor with provider and workspace for git operations
-	executor := tui.NewExecutor(ag, provider, config.WorkspaceDir, "forge")
+	executor := tui.NewExecutor(ag, provider, resolvedRuntime, runtimeOptions, config.WorkspaceDir, "forge")
 
 	// Surface any memory misconfiguration warnings as TUI toasts shown once at startup.
 	for _, w := range tuiMemWarnings {
