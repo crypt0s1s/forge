@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/entrhq/forge/pkg/config"
 	"github.com/entrhq/forge/pkg/llm"
 	llmruntime "github.com/entrhq/forge/pkg/llm/runtime"
@@ -280,6 +282,32 @@ func TestSettingsOverlay_SaveSettings_ReloadsOnlyWhenLLMSectionChanges(t *testin
 	require.NoError(t, overlay.saveSettings())
 	require.True(t, callbackCalled)
 	require.Equal(t, "updated-model", config.GetLLM().GetModel())
+}
+
+func TestSettingsOverlay_RuntimeOverrideSource_BaseURLEnvPrecedence(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
+	t.Setenv("FORGE_BASE_URL", "https://compat.example.com/v1")
+
+	overlay := NewSettingsOverlay(100, 50)
+	require.Equal(t, "FORGE_BASE_URL", overlay.runtimeOverrideSource(baseURLField))
+}
+
+func TestSettingsOverlay_RenderTextItem_ShowsEnvOverrideHint(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
+
+	overlay := NewSettingsOverlay(100, 50)
+	rendered := overlay.renderTextItem(
+		settingsItem{
+			key:         baseURLField,
+			displayName: "Base URL",
+			value:       "https://openrouter.ai/api/v1",
+			itemType:    itemTypeText,
+		},
+		false,
+		lipgloss.NewStyle(),
+	)
+
+	require.True(t, strings.Contains(rendered, "OPENAI_BASE_URL override"), rendered)
 }
 
 func findSection(overlay *SettingsOverlay, id string) *settingsSection {

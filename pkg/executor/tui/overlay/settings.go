@@ -2,6 +2,7 @@ package overlay
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -1080,9 +1081,46 @@ func (s *SettingsOverlay) renderTextItem(item settingsItem, isFocused bool, labe
 		valueStyle = valueStyle.Foreground(types.BrightWhite)
 	}
 
+	overrideSource := s.runtimeOverrideSource(item.key)
+	overrideHint := ""
+	if overrideSource != "" {
+		overrideHint = lipgloss.NewStyle().
+			Foreground(types.SalmonPink).
+			Render(fmt.Sprintf(" (%s override)", overrideSource))
+	}
+
 	return fmt.Sprintf("%s: %s",
 		labelStyle.Render(item.displayName),
-		valueStyle.Render(displayValue))
+		valueStyle.Render(displayValue)+overrideHint)
+}
+
+func (s *SettingsOverlay) runtimeOverrideSource(key string) string {
+	switch key {
+	case providerField:
+		if _, ok := os.LookupEnv("FORGE_PROVIDER"); ok {
+			return "FORGE_PROVIDER"
+		}
+	case modelField:
+		if _, ok := os.LookupEnv("FORGE_MODEL"); ok {
+			return "FORGE_MODEL"
+		}
+	case baseURLField:
+		if _, ok := os.LookupEnv("FORGE_BASE_URL"); ok {
+			return "FORGE_BASE_URL"
+		}
+		if _, ok := os.LookupEnv("OPENAI_BASE_URL"); ok {
+			return "OPENAI_BASE_URL"
+		}
+	case apiKeyField:
+		if _, ok := os.LookupEnv("FORGE_API_KEY"); ok {
+			return "FORGE_API_KEY"
+		}
+		if _, ok := os.LookupEnv("OPENAI_API_KEY"); ok {
+			return "OPENAI_API_KEY"
+		}
+	}
+
+	return ""
 }
 
 // Helper methods for dialogs and state management
