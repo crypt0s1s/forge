@@ -499,6 +499,11 @@ Access settings with `/settings`.
 - **Base URL**: API endpoint (for OpenAI-compatible providers)
 - **API Key**: Authentication key
 
+If a runtime value is currently coming from an environment variable instead of
+the saved config, the overlay shows an `(<ENV_VAR> override)` hint next to the
+effective value. This applies to LLM runtime fields such as `Provider`,
+`Model`, `Base URL`, and `API Key`.
+
 ### Auto-Approval Section
 
 Configure which tool calls are automatically approved without prompting.
@@ -510,6 +515,10 @@ Configure which tool calls are automatically approved without prompting.
 ### Saving Settings
 
 Press **Ctrl+S** inside the settings overlay to save and apply all changes immediately. LLM settings take effect on the next agent call.
+
+Saved values can still be overridden at runtime by CLI flags or environment
+variables. In standard mode, the effective value shown in `/settings` reflects
+that precedence.
 
 ---
 

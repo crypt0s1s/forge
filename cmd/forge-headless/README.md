@@ -105,9 +105,20 @@ forge-headless -config forge-config.yaml
 - `-workspace` - Workspace directory (required if not in config file)
 
 #### LLM Configuration
-- `-api-key` - OpenAI API key (or set `OPENAI_API_KEY` env var)
-- `-base-url` - OpenAI API base URL (or set `OPENAI_BASE_URL` env var)
-- `-model` - LLM model to use (default: `gpt-4o`)
+- `-provider` - Runtime provider backend (or set `FORGE_PROVIDER` env var)
+- `-api-key` - Runtime API key (or set `FORGE_API_KEY` or `OPENAI_API_KEY`)
+- `-base-url` - Runtime base URL (or set `FORGE_BASE_URL` or `OPENAI_BASE_URL`)
+- `-model` - LLM model to use (or set `FORGE_MODEL`) (default: `gpt-4o`)
+
+Runtime precedence for headless mode is:
+1. CLI flags
+2. `FORGE_*` environment variables
+3. `OPENAI_*` compatibility environment variables
+4. Saved config
+5. Built-in defaults
+
+This matches standard mode, but headless mode has no `/settings` overlay, so
+you will not see the in-app override hint there.
 
 #### Execution Configuration
 - `-config` - Path to YAML configuration file
