@@ -114,8 +114,7 @@ func (a APIKeyAuth) TryAPIKey() (string, bool) {
 }
 
 type openAIBackend struct {
-	id                 string
-	allowCustomBaseURL bool
+	id string
 }
 
 func Build(ctx context.Context, selection RuntimeSelection, auth AuthResolution) (*ResolvedRuntime, error) {
@@ -162,11 +161,7 @@ func ResolveSelection(opts SelectionOptions) (RuntimeSelection, error) {
 	}
 
 	if providerID == "" {
-		derivedID, err := deriveProviderID(baseURL)
-		if err != nil {
-			return RuntimeSelection{}, err
-		}
-		providerID = derivedID
+		providerID = deriveProviderID(baseURL)
 	}
 
 	return RuntimeSelection{
@@ -185,7 +180,7 @@ func ResolveBackend(providerID string) (ProviderBackend, error) {
 	case ProviderOpenAI:
 		return openAIBackend{id: ProviderOpenAI}, nil
 	case ProviderOpenAICompatible:
-		return openAIBackend{id: ProviderOpenAICompatible, allowCustomBaseURL: true}, nil
+		return openAIBackend{id: ProviderOpenAICompatible}, nil
 	case "":
 		return nil, fmt.Errorf("provider id cannot be empty")
 	default:
@@ -205,19 +200,6 @@ func (b openAIBackend) AuthScopeKey(provider ProviderConfig) (string, error) {
 	canonicalURL, err := canonicalizeBaseURL(provider.BaseURL, openai.DefaultBaseURL)
 	if err != nil {
 		return "", err
-	}
-
-	defaultURL, err := canonicalizeBaseURL("", openai.DefaultBaseURL)
-	if err != nil {
-		return "", err
-	}
-
-	if b.allowCustomBaseURL {
-		if canonicalURL == defaultURL {
-			return "", fmt.Errorf("provider %q requires a non-default base_url", b.id)
-		}
-	} else if canonicalURL != defaultURL {
-		return "", fmt.Errorf("provider %q only supports the default OpenAI base_url", b.id)
 	}
 
 	return b.id + "|" + canonicalURL, nil
@@ -252,19 +234,11 @@ func (b openAIBackend) Build(_ context.Context, selection RuntimeSelection, auth
 	return provider, nil
 }
 
-func deriveProviderID(baseURL string) (string, error) {
-	canonicalURL, err := canonicalizeBaseURL(baseURL, openai.DefaultBaseURL)
-	if err != nil {
-		return "", err
+func deriveProviderID(baseURL string) string {
+	if strings.TrimSpace(baseURL) == "" {
+		return ProviderOpenAI
 	}
-	defaultURL, err := canonicalizeBaseURL("", openai.DefaultBaseURL)
-	if err != nil {
-		return "", err
-	}
-	if canonicalURL == defaultURL {
-		return ProviderOpenAI, nil
-	}
-	return ProviderOpenAICompatible, nil
+	return ProviderOpenAICompatible
 }
 
 func canonicalizeBaseURL(rawBaseURL string, defaultBaseURL string) (string, error) {

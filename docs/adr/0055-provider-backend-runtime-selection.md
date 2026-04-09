@@ -174,7 +174,7 @@ type ProviderBackend interface {
 
 ### Provider Identity
 
-`ProviderID` identifies a concrete runtime/backend identity, not just a wire-protocol family.
+`ProviderID` identifies how Forge handles runtime construction, auth interpretation, and setup-state identity for a selection. It is not intended to identify a specific vendor endpoint by URL alone.
 
 Examples of distinct backend ids include:
 
@@ -186,9 +186,11 @@ Examples of distinct backend ids include:
 
 Backends that share an HTTP protocol may still need distinct `ProviderID` values when they differ in auth semantics, setup behavior, model naming, or runtime construction.
 
-`ProviderID` may be provided explicitly by CLI flags, environment, or config when those surfaces support it. If no explicit `ProviderID` is present, Forge derives it only through the legacy migration rules defined by this ADR.
+`openai_compatible` is a first-class backend identity in its own right. It represents the generic OpenAI-compatible handling path, regardless of which concrete endpoint is configured in `BaseURL`.
 
-Distinct runtime identities such as `openrouter`, `azure_openai`, and `ollama` are therefore explicit backend selections, not heuristics inferred from arbitrary custom base URLs. Legacy configurations that only provide `base_url` continue to map conservatively until the user or config explicitly chooses a more specific backend id.
+`ProviderID` may be provided explicitly by CLI flags, environment, or config when those surfaces support it. If no explicit `ProviderID` is present, Forge derives it only through the default selection rules defined by this ADR.
+
+Distinct runtime identities such as `openrouter`, `azure_openai`, and `ollama` remain explicit backend selections. Forge must not guess those identities from arbitrary custom base URLs, because endpoint strings alone do not reliably determine auth semantics, setup behavior, or provider-specific runtime construction.
 
 ### Runtime Selection Precedence
 
@@ -206,14 +208,14 @@ That precedence applies independently to provider-selection inputs and model-sel
 
 If `ProviderID` is explicitly set by any higher-precedence source, lower-precedence sources must not silently replace it by inferring a different backend from `BaseURL`.
 
-After runtime-selection merge, Forge resolves the backend from the effective `ProviderID`. Validation of backend-specific `ProviderID` and `BaseURL` compatibility is backend-owned behavior and may occur during backend resolution, `AuthScopeKey(...)`, or `Build(...)`. Incompatible explicit `ProviderID` and `BaseURL` combinations must fail as configuration errors rather than falling through to auth-scope mismatch handling or stored-state reuse checks.
+After runtime-selection merge, Forge resolves the backend from the effective `ProviderID`. For the initial OpenAI-family backends in this ADR, `BaseURL` is endpoint configuration consumed by the selected backend, not a signal that reclassifies the backend into a different provider identity.
 
 If `ProviderID` is not explicitly set after applying precedence, Forge derives it from the effective legacy provider fields as follows:
 
-- empty `BaseURL` or a `BaseURL` that canonicalizes to the default OpenAI base URL under the same normalization rules used by `AuthScopeKey(...)` resolves to `openai`
-- any other legacy custom `BaseURL` resolves conservatively to `openai_compatible`
+- empty `BaseURL` resolves to `openai`
+- any non-empty `BaseURL` resolves to `openai_compatible`
 
-This conservative derivation is intentional. `BaseURL` alone is not a reliable way to distinguish `openrouter`, `azure_openai`, `ollama`, or other concrete backend identities without risking incorrect backend selection or auth-scope reuse.
+This derivation is intentional. Forge currently uses `BaseURL` presence only to decide whether to use the default OpenAI handling path or the generic OpenAI-compatible handling path. It does not attempt to infer more specific backend identities such as `openrouter`, `azure_openai`, or `ollama` from endpoint strings.
 
 ### Auth Flow Scope
 

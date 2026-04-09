@@ -28,7 +28,7 @@ func TestBuild_UsesResolvedAuth(t *testing.T) {
 	assert.Equal(t, "resolved-key", key)
 }
 
-func TestBuild_RejectsExplicitProviderAndBaseURLMismatch(t *testing.T) {
+func TestBuild_AllowsExplicitProviderWithCustomBaseURL(t *testing.T) {
 	initTestConfig(t, `{"version":"1.0","sections":{"llm":{"api_key":"file-key"}}}`)
 
 	providerID := ProviderOpenAI
@@ -41,20 +41,28 @@ func TestBuild_RejectsExplicitProviderAndBaseURLMismatch(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = Build(context.Background(), selection, APIKeyAuth{Key: "resolved-key"})
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "only supports the default OpenAI base_url")
+	resolved, err := Build(context.Background(), selection, APIKeyAuth{Key: "resolved-key"})
+	require.NoError(t, err)
+	assert.Equal(t, ProviderOpenAI, resolved.Selection.Provider.ProviderID)
+	assert.Equal(t, baseURL, resolved.Selection.Provider.BaseURL)
 }
 
-func TestResolveSelection_DerivesLegacyProviderFromBaseURL(t *testing.T) {
+func TestResolveSelection_DerivesProviderFromBaseURLPresence(t *testing.T) {
 	initTestConfig(t, `{"version":"1.0","sections":{"llm":{"api_key":"file-key"}}}`)
 
-	t.Run("default OpenAI URL stays on openai", func(t *testing.T) {
+	t.Run("empty base URL keeps openai", func(t *testing.T) {
+		selection, err := ResolveSelection(SelectionOptions{DefaultModel: "default-model"})
+		require.NoError(t, err)
+		assert.Equal(t, ProviderOpenAI, selection.Provider.ProviderID)
+		assert.Equal(t, "default-model", selection.Model.ModelID)
+	})
+
+	t.Run("default OpenAI URL maps to openai_compatible when explicitly provided", func(t *testing.T) {
 		t.Setenv("FORGE_BASE_URL", "HTTPS://API.OPENAI.COM:443/v1///?unused=yes")
 
 		selection, err := ResolveSelection(SelectionOptions{DefaultModel: "default-model"})
 		require.NoError(t, err)
-		assert.Equal(t, ProviderOpenAI, selection.Provider.ProviderID)
+		assert.Equal(t, ProviderOpenAICompatible, selection.Provider.ProviderID)
 		assert.Equal(t, "default-model", selection.Model.ModelID)
 	})
 
@@ -68,7 +76,7 @@ func TestResolveSelection_DerivesLegacyProviderFromBaseURL(t *testing.T) {
 }
 
 func TestOpenAICompatibleBackend_AuthScopeKeyCanonicalizesBaseURL(t *testing.T) {
-	backend := openAIBackend{id: ProviderOpenAICompatible, allowCustomBaseURL: true}
+	backend := openAIBackend{id: ProviderOpenAICompatible}
 
 	scopeKey, err := backend.AuthScopeKey(ProviderConfig{
 		ProviderID: ProviderOpenAICompatible,
